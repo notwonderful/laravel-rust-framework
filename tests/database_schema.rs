@@ -83,7 +83,7 @@ fn creating_a_table_compiles_for_sqlite() {
     assert_eq!(
         sql(&sqlite().schema().create("posts", posts)),
         [
-            "create table `posts` (`id` integer primary key autoincrement not null, `user_id` integer not null, `title` varchar not null, `slug` varchar not null, `body` text null, `status` varchar not null default 'draft', `votes` integer not null default 0, `price` numeric not null default (-1.5), `featured` tinyint(1) not null default 0, `tags` text null, `quantity` integer not null default 1, `total` integer generated always as (`price` * `quantity`) stored, `published_at` datetime null default current_timestamp, `created_at` datetime null, `updated_at` datetime null, `deleted_at` datetime null, constraint `posts_user_id_foreign` foreign key (`user_id`) references `users` (`id`) on delete cascade, constraint `posts_votes_check` check (`votes` >= 0))",
+            "create table `posts` (`id` integer primary key autoincrement not null, `user_id` integer not null, `title` varchar not null, `slug` varchar not null, `body` text null, `status` varchar not null default 'draft', `votes` integer not null default 0, `price` numeric not null default (-1.5), `featured` tinyint(1) not null default 0, `tags` text null, `quantity` integer not null default 1, `total` integer generated always as (`price` * `quantity`) stored, `published_at` datetime null default (strftime('%Y-%m-%dT%H:%M:%S+00:00', 'now')), `created_at` datetime null, `updated_at` datetime null, `deleted_at` datetime null, constraint `posts_user_id_foreign` foreign key (`user_id`) references `users` (`id`) on delete cascade, constraint `posts_votes_check` check (`votes` >= 0))",
             "create unique index `posts_slug_unique` on `posts` (`slug`)",
             "create index `posts_user_id_published_at_index` on `posts` (`user_id`, `published_at`)",
         ]
@@ -1479,4 +1479,54 @@ async fn column_values_round_trip_on_postgres() -> laravel::Result<()> {
 #[ignore = "requires LARAVEL_TEST_MYSQL_URL pointing to a disposable MySQL or MariaDB database"]
 async fn column_values_round_trip_on_mysql() -> laravel::Result<()> {
     column_values_round_trip(connect(&crate::support::mysql_or_mariadb_url().await?)).await
+}
+
+/// A timestamp the database fills in compares and sorts with the timestamps Laravel binds.
+async fn current_timestamp_defaults_compare_with_bound_timestamps(db: AnyConnection) -> laravel::Result<()> {
+    use laravel::time::{Timestamp, ToSpan};
+
+    db.schema().drop_if_exists("sb_stamps").await?;
+    db.schema()
+        .create("sb_stamps", |table| {
+            table.integer("id");
+            table.timestamp("stamped_at").use_current();
+        })
+        .await?;
+    let hour_ago = Timestamp::now().checked_sub(1.hour())?;
+    db.table("sb_stamps").insert(values! { id: 1 }).await?;
+    db.table("sb_stamps")
+        .insert(values! { id: 2, stamped_at: hour_ago.checked_sub(1.minute())? })
+        .await?;
+
+    let stamps = || db.table("sb_stamps");
+    assert_eq!(
+        stamps()
+            .filter(col("stamped_at").gt(hour_ago))
+            .pluck::<i64>("id")
+            .await?,
+        [1]
+    );
+    assert_eq!(stamps().order_by("stamped_at").pluck::<i64>("id").await?, [2, 1]);
+    db.schema().drop("sb_stamps").await
+}
+
+#[tokio::test]
+async fn current_timestamp_defaults_compare_with_bound_timestamps_on_sqlite() -> laravel::Result<()> {
+    current_timestamp_defaults_compare_with_bound_timestamps(sqlite()).await
+}
+
+#[cfg(feature = "database-postgres")]
+#[tokio::test]
+#[ignore = "requires LARAVEL_TEST_POSTGRES_URL pointing to a disposable database"]
+async fn current_timestamp_defaults_compare_with_bound_timestamps_on_postgres() -> laravel::Result<()> {
+    current_timestamp_defaults_compare_with_bound_timestamps(connect(&std::env::var("LARAVEL_TEST_POSTGRES_URL")?))
+        .await
+}
+
+#[cfg(feature = "database-mysql")]
+#[tokio::test]
+#[ignore = "requires LARAVEL_TEST_MYSQL_URL pointing to a disposable MySQL or MariaDB database"]
+async fn current_timestamp_defaults_compare_with_bound_timestamps_on_mysql() -> laravel::Result<()> {
+    current_timestamp_defaults_compare_with_bound_timestamps(connect(&crate::support::mysql_or_mariadb_url().await?))
+        .await
 }
