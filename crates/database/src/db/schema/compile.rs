@@ -1046,6 +1046,8 @@ fn current_timestamp(driver: Driver, kind: &Type) -> String {
         {
             format!("current_timestamp({precision})")
         }
+        // SQLite compares timestamps as text, so the default must be the text Laravel binds...
+        (Driver::Sqlite, Type::Timestamp { .. }) => "(strftime('%Y-%m-%dT%H:%M:%S+00:00', 'now'))".into(),
         _ => "current_timestamp".into(),
     }
 }
